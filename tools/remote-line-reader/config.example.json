@@ -1,0 +1,7 @@
+{
+  "endpoint": "https://sawaddikanthali.vercel.app/api/connext-agent",
+  "agent_id": "canteen-192-168-0-101",
+  "expected_ipv4": "192.168.0.101",
+  "account_suffix": "8619",
+  "agent_secret": ""
+}
