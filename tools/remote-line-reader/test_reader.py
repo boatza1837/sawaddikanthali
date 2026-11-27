@@ -4,8 +4,24 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import sys
+import types
 from unittest.mock import patch
 from reader import Store, parse_income, money, safe, Receiver
+
+class StartupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_winrt_is_logged_and_does_not_crash_capture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            receiver = Receiver({"agent_secret": "never-print-this-secret"}, None)
+            async def stop_retry(_delay):
+                receiver.stop.set()
+            with patch.dict(sys.modules, {"winrt": types.ModuleType("winrt")}), patch("reader.ROOT", Path(tmp)), patch("reader.asyncio.sleep", stop_retry), contextlib.redirect_stdout(io.StringIO()):
+                await receiver.capture()
+            report = (Path(tmp) / "reader-error.log").read_text(encoding="utf-8")
+            self.assertIn("Windows Notification startup", report)
+            self.assertIn("ModuleNotFoundError", report)
+            self.assertNotIn("never-print-this-secret", report)
+            self.assertEqual(receiver.health, "UNKNOWN")
 
 class ReaderTests(unittest.TestCase):
     def test_income_uses_transfer_amount_and_filters_source_account(self):

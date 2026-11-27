@@ -7,5 +7,6 @@ if not exist "%READER_PY%" (
  pause
  exit /b 1
 )
-"%READER_PY%" "%~dp0reader.py"
+"%READER_PY%" "%~dp0reader.py" 2>>"%~dp0reader-stderr.log"
+if errorlevel 1 echo Reader stopped. Details: reader-error.log / reader-stderr.log
 pause

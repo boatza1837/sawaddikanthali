@@ -15,12 +15,14 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
 COLORS = {"QR CREATED": "96", "DETECTED": "93", "PAID": "92", "REVIEW": "91", "STATUS": "95", "QUEUED": "93"}
 OUTPUT = threading.Lock()
+ERROR_TIMES = {}
 INCOME = re.compile(r"^เงินเข้า:\s*([\d,]+\.\d{2}) บาท เข้าบัญชี XX(\d{4}) เมื่อ (\d{2}/\d{2}/\d{2} \d{2}:\d{2}) ยอดเงินที่ใช้ได้ [\d,]+\.\d{2} บาท$")
 
 def money(satang):
@@ -38,6 +40,23 @@ def card(kind, fields):
         for label, value in fields:
             print(f"  • {label:<18} : {safe(value)}")
         print("═" * 76 + "\033[0m", flush=True)
+
+def record_error(stage, error):
+    """Record no config, credentials or chat content; keep last startup/API traceback."""
+    key = (stage, type(error).__name__, str(error))
+    if time.monotonic() - ERROR_TIMES.get(key, -1000) < 30:
+        return
+    ERROR_TIMES[key] = time.monotonic()
+    try:
+        detail = traceback.format_exc()
+    except Exception:
+        detail = f"{type(error).__name__}: {error}"
+    report = f"{dt.datetime.now().isoformat()} | {stage}\nPython {sys.version}\n{detail}"
+    try:
+        (ROOT / "reader-error.log").write_text(report, encoding="utf-8")
+    except OSError:
+        pass
+    card("REVIEW", [("จุดที่ขัดข้อง", stage), ("รายละเอียด", f"{type(error).__name__}: {error}"), ("ไฟล์ตรวจสอบ", "reader-error.log"), ("สถานะ", "ยังไม่พร้อมอ่านแจ้งเตือน / ลองใหม่อัตโนมัติ")])
 
 def intent_card(kind, item):
     fields = [("เพื่อสมาชิก", item["member"]), ("ยอดที่เลือก", money(item.get("requestedAmount") or item["amount"]) + " บาท"),
@@ -168,13 +187,26 @@ class Receiver:
             self.stop.wait(0.2)
 
     async def capture(self):
-        from winrt.windows.ui.notifications.management import UserNotificationListener, UserNotificationListenerAccessStatus
-        from winrt.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
-        listener = UserNotificationListener.current
-        if listener.get_access_status() != UserNotificationListenerAccessStatus.ALLOWED:
-            self.health = "NOTIFICATIONS_DENIED"
-            card("STATUS", [("สิทธิ์ Windows", "กรุณาอนุญาตอ่าน Notifications บนเครื่องที่เปิด LINE")])
-            await listener.request_access_async()
+        while not self.stop.is_set():
+            try:
+                import winrt.windows.foundation
+                import winrt.windows.foundation.collections
+                from winrt.windows.ui.notifications.management import UserNotificationListener, UserNotificationListenerAccessStatus
+                from winrt.windows.ui.notifications import NotificationKinds, KnownNotificationBindings
+                listener = getattr(UserNotificationListener, "current", None)
+                if listener is None:
+                    listener = UserNotificationListener.get_current()
+                if listener.get_access_status() != UserNotificationListenerAccessStatus.ALLOWED:
+                    self.health = "NOTIFICATIONS_DENIED"
+                    card("STATUS", [("สิทธิ์ Windows", "กรุณาอนุญาตอ่าน Notifications บนเครื่องที่เปิด LINE")])
+                    await listener.request_access_async()
+                break
+            except Exception as error:
+                self.health = "UNKNOWN"
+                record_error("Windows Notification startup", error)
+                await asyncio.sleep(5)
+        else:
+            return
         baseline = set()
         initialized = False
         while not self.stop.is_set():
@@ -216,7 +248,7 @@ class Receiver:
                 initialized = True
             except Exception as error:
                 self.health = "UNKNOWN"
-                card("STATUS", [("ตัวอ่านแจ้งเตือน", type(error).__name__), ("การดำเนินการ", "ลองใหม่อัตโนมัติ")])
+                record_error("Windows Notification capture", error)
                 await asyncio.sleep(2)
             await asyncio.sleep(0.2)
 
@@ -279,4 +311,8 @@ def main():
         lock_file.close()
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        record_error("Receiver startup", error)
+        raise SystemExit(1)
