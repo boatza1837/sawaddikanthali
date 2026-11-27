@@ -123,7 +123,11 @@ class Receiver:
                 now = time.monotonic()
                 if now >= next_health:
                     line = subprocess.run(["tasklist", "/FI", "IMAGENAME eq LINE.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True, creationflags=subprocess.CREATE_NO_WINDOW, timeout=5)
-                    health = "LINE_STOPPED" if self.health == "ONLINE" and '"LINE.exe"' not in line.stdout else self.health
+                    health = self.health
+                    if line.returncode != 0:
+                        health = "UNKNOWN"
+                    elif self.health == "ONLINE" and '"line.exe"' not in line.stdout.casefold():
+                        health = "LINE_STOPPED"
                     self.request("health", health=health)
                     next_health = now + 15
                 # Bound each batch so feeds/heartbeats are not starved by a large outbox.
