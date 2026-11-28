@@ -4,14 +4,17 @@
 `C:\SMB SHERE\smart-canteen-reader` (เครื่องอื่นเห็นเป็น `Z:\smart-canteen-reader`).
 การเปิดไฟล์จาก Z: บนเครื่องอื่นไม่ได้อ่าน LINE ของเครื่องเซิร์ฟเวอร์ ตัวเปิดจึงตรวจ IP ก่อนทำงาน
 
-1. เปิด `install.bat` บน 192.168.0.101 เพื่อสร้าง Python environment แยกใน LocalAppData
+1. เปิด `run.bat` บน 192.168.0.101 โปรแกรมจะตรวจ/ติดตั้ง dependency ลง environment แยกใน LocalAppData ก่อนเริ่มอ่าน
 2. เปิด LINE / ล็อกอิน / ตั้ง Notification style เป็น Windows / เปิดแจ้งเตือน Krungthai Connext
-3. เปิด `run.bat` และอนุญาตอ่าน Windows notifications หากมีคำถามขึ้น
+3. อนุญาตอ่าน Windows notifications หากมีคำถามขึ้น
 4. สร้าง QR จากหน้า Wallet ของเว็บ แล้วดู QR CREATED แสดงสมาชิก ยอดตั้งต้น ยอดโอน และเศษสตางค์
 5. เงินเข้าแสดง DETECTED จากแจ้งเตือน จากนั้น QUEUED เมื่อเว็บรับเข้าคิว
    จะขึ้น PAID เฉพาะเมื่อเซิร์ฟเวอร์รายงานว่ารายการเติมสำเร็จแล้ว
 
 `demo.bat` แสดงหน้าตาออฟไลน์ ไม่ติดต่อเซิร์ฟเวอร์และไม่เติมเงินจริง
+`install.bat` ใช้ติดตั้ง/ตรวจ dependency อย่างเดียว ส่วน `run.bat` จะตรวจให้ทุกครั้งอยู่แล้ว
+มีชุด wheel ออฟไลน์สำหรับ Python 3.12 x64 ใน `wheelhouse` พร้อม hash ตรวจไฟล์
+ถ้าติดตั้งไม่สำเร็จจะไม่เริ่มตัวอ่าน และบันทึกรายละเอียดลง `install.log`
 
 ไม่มีการแก้ FlowTrack/readline หรือใช้ config/ฐานข้อมูลของมัน ไม่มีการลบแจ้งเตือน Windows
 อ่านเฉพาะ LINE / Krungthai Connext / เงินเข้า / บัญชี XX8619 ไม่เติมจากเงินออกหรือจากรูปสลิป

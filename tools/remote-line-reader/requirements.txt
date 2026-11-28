@@ -1,6 +1,8 @@
-winrt-runtime>=4.0.0,<5
-winrt-Windows.Foundation>=4.0.0,<5
-winrt-Windows.Foundation.Collections>=4.0.0,<5
-winrt-Windows.UI.Notifications>=4.0.0,<5
-winrt-Windows.UI.Notifications.Management>=4.0.0,<5
-winrt-Windows.ApplicationModel>=4.0.0,<5
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.2957
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957
+winrt-Windows.UI.Notifications==4!10.0.28000.2957
+winrt-Windows.UI.Notifications.Management==4!10.0.28000.2957
+winrt-Windows.ApplicationModel==4!10.0.28000.2957
+winrt-Windows.Data.Xml.Dom==4!10.0.28000.2957
+winrt-Windows.System==4!10.0.28000.2957
