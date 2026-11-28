@@ -11,9 +11,12 @@ import {createConnext,acceptConnext,drainConnext} from "../src/modules/connext";
 const suite=process.env.RUN_LOAD_TESTS==="1"?describe:describe.skip;
 suite("local isolated HTTP/service load benchmark",()=>{
  afterAll(async()=>{vi.unstubAllEnvs();vi.unstubAllGlobals();await db.$disconnect();});
- it("benchmarks 100/250/500 concurrency and 50 simultaneous topups",async()=>{
+ it("benchmarks wallet concurrency and configurable simultaneous topups",async()=>{
   const url=new URL(process.env.DATABASE_URL??"http://invalid");
   if(!["localhost","127.0.0.1"].includes(url.hostname)||url.pathname!=="/canteen_loadtest")throw Error("Only localhost/canteen_loadtest permitted");
+  const topupCount=Number(process.env.LOAD_TOPUP_COUNT??50);
+  if(![50,100].includes(topupCount))throw Error("Topup count must be 50 or 100");
+  const fixtureCount=process.env.LOAD_SKIP_FIXTURE==="1"?0:50;
   const nativeFetch=globalThis.fetch;
   // Hard outbound block: even an accidental email/provider request fails locally.
   vi.stubGlobal("fetch",(input:RequestInfo|URL,init?:RequestInit)=>{const target=new URL(input instanceof Request?input.url:String(input));if(target.hostname!=="127.0.0.1")throw Error("EXTERNAL_NETWORK_BLOCKED");return nativeFetch(input,init);});
@@ -42,9 +45,10 @@ suite("local isolated HTTP/service load benchmark",()=>{
     await Promise.all(Array.from({length:concurrency},async(_,i)=>{while(performance.now()<until)samples.push(await request(`/wallet?user=${users[i]}`));}));
     const result={concurrency,...stats(samples,performance.now()-start)};(report.walletStages as unknown[]).push(result);console.log("WALLET_STAGE",JSON.stringify(result));
    }
-   const requested=(100+Math.floor(Math.random()*10000))*100;
-   const start=performance.now();const created=await Promise.all(users.slice(0,50).map(userId=>request("/topup",{userId,amount:requested,key:randomUUID()})));
-   report.topupCreation={concurrency:50,...stats(created,performance.now()-start),uniqueAmounts:new Set(created.filter(x=>x.ok).map(x=>x.data.amount)).size};console.log("TOPUP_CREATION",JSON.stringify(report.topupCreation));
+   const requested=process.env.LOAD_BASE_BAHT?Number(process.env.LOAD_BASE_BAHT)*100:(100+Math.floor(Math.random()*10000))*100;
+   if(!Number.isInteger(requested)||requested<100||requested>1000000)throw Error("Invalid load test amount");
+   const start=performance.now();const created=await Promise.all(users.slice(0,topupCount).map(userId=>request("/topup",{userId,amount:requested,key:randomUUID()})));
+   report.topupCreation={concurrency:topupCount,requestedSatang:requested,...stats(created,performance.now()-start),uniqueAmounts:new Set(created.filter(x=>x.ok).map(x=>x.data.amount)).size};console.log("TOPUP_CREATION",JSON.stringify(report.topupCreation));
    const intents=created.filter(x=>x.ok).map(x=>x.data);
    const parts=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Bangkok",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}).formatToParts(new Date());const part=(type:string)=>parts.find(p=>p.type===type)!.value;
    const texts=intents.map((intent,i)=>`เงินเข้า: ${(intent.amount/100).toFixed(2)} บาท เข้าบัญชี XX8619 เมื่อ ${part("day")}/${part("month")}/${String(Number(part("year"))+543).slice(-2)} ${part("hour")}:${part("minute")} ยอดเงินที่ใช้ได้ ${(1000+i).toFixed(2)} บาท`);
@@ -55,26 +59,31 @@ suite("local isolated HTTP/service load benchmark",()=>{
    // Independently isolate a burst of 50 already-created topups. Fixture creation
    // avoids the creation bottleneck; settlement still uses the actual service.
    const fixtureBase=15000000+Math.floor(Math.random()*10000)*100;
-   const fixtureRows=await db.wallet.findMany({where:{userId:{in:users.slice(50,100)}}});
+   const fixtureRows=await db.wallet.findMany({where:{userId:{in:users.slice(topupCount,topupCount+fixtureCount)}}});
    const fixtureIntents=fixtureRows.map((wallet,i)=>({id:randomUUID(),key:`load:${randomUUID()}`,walletId:wallet.id,amount:fixtureBase%900000+i+1,provider:"connext",expiresAt:new Date(Date.now()+900000)}));
-   await db.topupIntent.createMany({data:fixtureIntents});
+   if(fixtureIntents.length)await db.topupIntent.createMany({data:fixtureIntents});
    const fixtureTexts=fixtureIntents.map((intent,i)=>`เงินเข้า: ${(intent.amount/100).toFixed(2)} บาท เข้าบัญชี XX8619 เมื่อ ${part("day")}/${part("month")}/${String(Number(part("year"))+543).slice(-2)} ${part("hour")}:${part("minute")} ยอดเงินที่ใช้ได้ ${(5000+i).toFixed(2)} บาท`);
    const fixtureStart=performance.now();const fixtureResults=await Promise.all(fixtureTexts.flatMap(text=>[request("/notification",{text}),request("/notification",{text})]));
-   report.fiftyTransferBurst={uniqueTransfers:50,deliveryCopies:2,...stats(fixtureResults,performance.now()-fixtureStart)};console.log("FIFTY_TRANSFER_BURST",JSON.stringify(report.fiftyTransferBurst));
+   report.fiftyTransferBurst={uniqueTransfers:fixtureCount,deliveryCopies:2,...stats(fixtureResults,performance.now()-fixtureStart)};console.log("FIFTY_TRANSFER_BURST",JSON.stringify(report.fiftyTransferBurst));
    const settleStart=performance.now();
    for(let batch=0;batch<20;batch++){await drainConnext(100);if(await db.topupIntent.count({where:{id:{in:[...intents,...fixtureIntents].map(x=>x.id)},status:"PENDING"}})===0)break;}
    report.queueSettlementMs=Math.round(performance.now()-settleStart);
    const fixtureRetryStart=performance.now();const fixtureRecovered=[];for(const text of fixtureTexts)fixtureRecovered.push(await request("/notification",{text}));report.fiftyTransferRedelivery=stats(fixtureRecovered,performance.now()-fixtureRetryStart);
    await drainConnext(100);
+   const replayStart=performance.now();const postPaidReplay=await Promise.all(texts.map(text=>request("/notification",{text})));await drainConnext(100);
+   report.postSettlementReplay=stats(postPaidReplay,performance.now()-replayStart);
    const paid=await db.topupIntent.findMany({where:{wallet:{userId:{in:users}},status:"PAID"}});
    const balances=await db.wallet.aggregate({where:{userId:{in:users}},_sum:{balance:true}});
    const ledgerCount=await db.ledgerTransaction.count({where:{reference:{in:paid.map(x=>x.id)},kind:"TOPUP"}});
    const expected=paid.reduce((sum,x)=>sum+x.amount,0);
-   report.financialIntegrity={created:intents.length+50,paid:paid.length,ledgerCount,expectedSatang:expected,actualSatang:balances._sum.balance,pass:paid.length===intents.length+50&&ledgerCount===paid.length&&balances._sum.balance===expected};
+   const memberWallets=await db.wallet.findMany({where:{userId:{in:users.slice(0,topupCount)}}});const walletsById=new Map(memberWallets.map(x=>[x.id,x]));
+   const perMemberMatch=intents.length===topupCount&&intents.every(x=>walletsById.get(x.walletId)?.balance===x.amount);
+   report.financialIntegrity={created:intents.length+fixtureCount,paid:paid.length,ledgerCount,expectedSatang:expected,actualSatang:balances._sum.balance,perMemberMatch,pass:paid.length===intents.length+fixtureCount&&ledgerCount===paid.length&&balances._sum.balance===expected&&perMemberMatch};
    report.processMaxRssKb=process.resourceUsage().maxRSS;
-   mkdirSync(".cache",{recursive:true});writeFileSync(".cache/load-test-queue-report.json",JSON.stringify(report,null,2));console.log("REPORT",JSON.stringify(report.financialIntegrity));
-   expect(created.filter(x=>x.ok)).toHaveLength(50);expect(new Set(intents.map(x=>x.amount)).size).toBe(50);
-   expect(notifications.every(x=>x.ok)&&fixtureResults.every(x=>x.ok)).toBe(true);
+   mkdirSync(".cache",{recursive:true});writeFileSync(topupCount===100?".cache/load-test-100-topups-report.json":".cache/load-test-queue-report.json",JSON.stringify(report,null,2));console.log("REPORT",JSON.stringify(report.financialIntegrity));
+   expect(created.filter(x=>x.ok)).toHaveLength(topupCount);expect(new Set(intents.map(x=>x.amount)).size).toBe(topupCount);
+   expect(notifications.every(x=>x.ok)&&fixtureResults.every(x=>x.ok)&&postPaidReplay.every(x=>x.ok)).toBe(true);
+   if(topupCount===100)expect(intents.map(x=>x.amount).sort((a,b)=>a-b)).toEqual([requested-1,...Array.from({length:99},(_,i)=>requested+i+1)]);
    expect((report.financialIntegrity as {pass:boolean}).pass).toBe(true);
   }finally{server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));}
  },180000);
